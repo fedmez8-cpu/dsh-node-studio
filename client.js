@@ -329,6 +329,9 @@ window.__ModuleLoader__.load({
       const [isRunning, setIsRunning] = React.useState(false);
       const [copiedNodeId, setCopiedNodeId] = React.useState(null);
       const [isPanning, setIsPanning] = React.useState(false);
+            const [savingSkillNodeId, setSavingSkillNodeId] = React.useState(null);
+      const [newSkillName, setNewSkillName] = React.useState("");
+
       const activeBoard = React.useMemo(
         () => boards.find((b) => b.id === activeBoardId) || boards.at(0),
         [boards, activeBoardId]
@@ -357,12 +360,20 @@ window.__ModuleLoader__.load({
       const savePromptAsSkill = (node) => {
         const promptText = (node.systemPrompt || "").trim();
         if (!promptText) { setStatus("Сначала введите текст в System Prompt"); return; }
-        const name = window.prompt("Название нового скилла:", node.title || "Мой скилл");
-        if (!name || !name.trim()) return;
+        setSavingSkillNodeId(node.id);
+        setNewSkillName(node.title || "Мой скилл");
+      };
+
+      const confirmSaveSkill = (node) => {
+        const promptText = (node.systemPrompt || "").trim();
+        const name = (newSkillName || "").trim();
+        if (!promptText || !name) return;
         const id = "skill-" + Date.now();
-        setCustomSkills((prev) => [...prev, { id, name: name.trim(), prompt: promptText }]);
+        setCustomSkills((prev) => [...prev, { id, name, prompt: promptText }]);
         updateNode(node.id, { skillId: id });
-        setStatus("Скилл сохранён: " + name.trim());
+        setSavingSkillNodeId(null);
+        setNewSkillName("");
+        setStatus("Скилл сохранён: " + name);
       };
 
       const deleteCustomSkill = (skillId) => {
@@ -1399,6 +1410,35 @@ window.__ModuleLoader__.load({
                                   ]
                                 }),
                                 jsx("label", { style: { opacity: 0.75 }, children: t.sysPrompt }),
+                                                                savingSkillNodeId === node.id ? jsxs("div", {
+                                  style: { display: "flex", alignItems: "center", gap: "4px" },
+                                  children: [
+                                    jsx("input", {
+                                      autoFocus: true,
+                                      style: { ...inp, flex: 1, padding: "3px 6px", fontSize: "12px" },
+                                      value: newSkillName,
+                                      placeholder: "Название скилла...",
+                                      onChange: (e) => setNewSkillName(e.target.value),
+                                      onKeyDown: (e) => {
+                                        if (e.key === "Enter") confirmSaveSkill(node);
+                                        if (e.key === "Escape") setSavingSkillNodeId(null);
+                                      }
+                                    }),
+                                    jsx("button", {
+                                      type: "button",
+                                      style: { ...btn, padding: "3px 7px", fontSize: "11px", background: "#238636", color: "#fff" },
+                                      onClick: () => confirmSaveSkill(node),
+                                      children: "OK"
+                                    }),
+                                    jsx("button", {
+                                      type: "button",
+                                      style: { ...btn, padding: "3px 6px", fontSize: "11px" },
+                                      onClick: () => setSavingSkillNodeId(null),
+                                      children: "×"
+                                    })
+                                  ]
+                                }) : null,
+
                                 jsx("textarea", { rows: 3, style: { ...inp, flex: 1, minHeight: "75px", resize: "none" }, value: node.systemPrompt || "", placeholder: t.sysPromptPh, onChange: (e) => updateNode(node.id, { systemPrompt: e.target.value }) })
                               ]
                             }) : null,

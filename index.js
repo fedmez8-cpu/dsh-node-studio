@@ -77,33 +77,53 @@ function readProfileProviders() {
   const models = [];
   const extraSecrets = loadExtraSecrets();
 
+  let deepseekBaseURL = 'https://deepseek.com';
+  let deepseekKey =
+    extraSecrets['deepseek-official'] ||
+    extraSecrets.deepseek ||
+    process.env.DEEPSEEK_API_KEY ||
+    process.env.DEEPSEEK_OFFICIAL_API_KEY ||
+    extraSecrets.DEEPSEEK_API_KEY ||
+    '';
+
   try {
     const yaml = loadYamlParser();
-    if (!yaml || !fs.existsSync(patchPath)) return { providersMap, models };
-    const entries = yaml.parse(fs.readFileSync(patchPath, 'utf8')) || [];
-    for (const entry of entries) {
-      if (entry && entry.id === 'llm-pi-ai' && entry.config && entry.config.providers) {
-        for (const [provKey, prov] of Object.entries(entry.config.providers)) {
-          const baseURL = prov.baseURL || (provKey === 'openrouter' ? 'https://openrouter.ai' : '');
-          const envName = prov.apiKeyEnv || '';
-          const apiKey = prov.apiKey || extraSecrets[provKey] || (envName && (process.env[envName] || extraSecrets[envName])) || '';
-          const label = prov.displayName || provKey;
-          providersMap.set(provKey, { provider: provKey, label, baseURL, apiKey });
-          const list = Array.isArray(prov.models) ? prov.models : [];
-          for (const m of list) {
-            models.push({ provider: provKey, providerLabel: label, id: m.id, name: m.name || m.id });
+    if (yaml && fs.existsSync(patchPath)) {
+      const entries = yaml.parse(fs.readFileSync(patchPath, 'utf8')) || [];
+      for (const entry of entries) {
+        if (!entry || !entry.config) continue;
+
+        if (entry.id === 'llm-pi-ai' && entry.config.providers) {
+          for (const [provKey, prov] of Object.entries(entry.config.providers)) {
+            const baseURL = prov.baseURL || (provKey === 'openrouter' ? 'https://openrouter.ai' : '');
+            const envName = prov.apiKeyEnv || '';
+            const apiKey = prov.apiKey || extraSecrets[provKey] || (envName && (process.env[envName] || extraSecrets[envName])) || '';
+            const label = prov.displayName || provKey;
+            providersMap.set(provKey, { provider: provKey, label, baseURL, apiKey });
+            const list = Array.isArray(prov.models) ? prov.models : [];
+            for (const m of list) {
+              models.push({ provider: provKey, providerLabel: label, id: m.id, name: m.name || m.id });
+            }
           }
         }
-      }
-      if (entry && entry.id === 'llm-deepseek' && entry.config && Array.isArray(entry.config.models)) {
-        const apiKey = entry.config.apiKey || extraSecrets.deepseek || process.env.DEEPSEEK_API_KEY || extraSecrets.DEEPSEEK_API_KEY || '';
-        providersMap.set('deepseek', { provider: 'deepseek', label: 'DeepSeek', baseURL: 'https://deepseek.com', apiKey });
-        for (const m of entry.config.models) {
-          models.push({ provider: 'deepseek', providerLabel: 'DeepSeek', id: m.id, name: m.name || m.id });
+
+        if (entry.id === 'llm-deepseek') {
+          if (entry.config.baseURL) deepseekBaseURL = entry.config.baseURL;
+          const envName = entry.config.apiKeyEnv || 'DEEPSEEK_API_KEY';
+          deepseekKey = entry.config.apiKey || process.env[envName] || extraSecrets[envName] || deepseekKey;
+          if (Array.isArray(entry.config.models)) {
+            for (const m of entry.config.models) {
+              models.push({ provider: 'deepseek-official', providerLabel: 'DeepSeek', id: m.id, name: m.name || m.id });
+            }
+          }
         }
       }
     }
   } catch {}
+
+  providersMap.set('deepseek', { provider: 'deepseek', label: 'DeepSeek', baseURL: deepseekBaseURL, apiKey: deepseekKey });
+  providersMap.set('deepseek-official', { provider: 'deepseek-official', label: 'DeepSeek', baseURL: deepseekBaseURL, apiKey: deepseekKey });
+
   return { providersMap, models };
 }
 async function callGateway(ctx, namespace, method, request) {
@@ -163,6 +183,7 @@ async function getAllModels(ctx) {
   } catch {}
   return { providersMap, models };
 }
+
 async function getWorkspaces(ctx) {
   const found = [];
   const seen = new Set();
@@ -194,7 +215,6 @@ async function getWorkspaces(ctx) {
 
   return found;
 }
-
 const ALLOWED_EXTS = new Set(['.md', '.txt', '.json', '.yaml', '.yml', '.csv']);
 
 function listProjectFiles(baseDir) {
@@ -223,6 +243,7 @@ function listProjectFiles(baseDir) {
   walk(root, 0);
   return results.sort();
 }
+
 export function apply(ctx) {
   const routes = [
     {
