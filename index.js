@@ -77,7 +77,6 @@ function readProfileProviders() {
   const models = [];
   const extraSecrets = loadExtraSecrets();
 
-  let deepseekBaseURL = 'https://deepseek.com';
   let deepseekKey =
     extraSecrets['deepseek-official'] ||
     extraSecrets.deepseek ||
@@ -108,7 +107,6 @@ function readProfileProviders() {
         }
 
         if (entry.id === 'llm-deepseek') {
-          if (entry.config.baseURL) deepseekBaseURL = entry.config.baseURL;
           const envName = entry.config.apiKeyEnv || 'DEEPSEEK_API_KEY';
           deepseekKey = entry.config.apiKey || process.env[envName] || extraSecrets[envName] || deepseekKey;
           if (Array.isArray(entry.config.models)) {
@@ -121,8 +119,8 @@ function readProfileProviders() {
     }
   } catch {}
 
-  providersMap.set('deepseek', { provider: 'deepseek', label: 'DeepSeek', baseURL: deepseekBaseURL, apiKey: deepseekKey });
-  providersMap.set('deepseek-official', { provider: 'deepseek-official', label: 'DeepSeek', baseURL: deepseekBaseURL, apiKey: deepseekKey });
+  providersMap.set('deepseek', { provider: 'deepseek', label: 'DeepSeek', baseURL: 'https://deepseek.com', apiKey: deepseekKey });
+  providersMap.set('deepseek-official', { provider: 'deepseek-official', label: 'DeepSeek', baseURL: 'https://deepseek.com', apiKey: deepseekKey });
 
   return { providersMap, models };
 }
@@ -395,17 +393,29 @@ export function apply(ctx) {
           const body = await readBody(req);
           const { provider, model, systemPrompt, userPrompt, temperature } = body;
           const temp = temperature !== undefined ? temperature : 0.7;
+
+          if (provider === 'deepseek-account') {
+            return sendJson(res, 400, { error: 'DeepSeek Account работает только в обычном чате DSH. В ноде выберите модель из группы "DeepSeek".' });
+          }
+
           const { providersMap } = readProfileProviders();
           const provConfig = providersMap.get(provider);
-          if (!provConfig || !provConfig.baseURL) {
+          const isDeepseek = provider === 'deepseek' || provider === 'deepseek-official';
+          const base = isDeepseek
+            ? ('https://' + 'api.' + 'deepseek.com')
+            : ((provConfig && provConfig.baseURL) || '').replace(/\/+$/, '');
+
+          if (!base) {
             return sendJson(res, 400, { error: `Не найден baseURL для поставщика "${provider}"` });
           }
-          if (!provConfig.apiKey && !provConfig.baseURL.includes('localhost') && !provConfig.baseURL.includes('127.0.0.1')) {
-            return sendJson(res, 401, { error: `Не найден API-ключ для "${provider}" в keys.json` });
+          const apiKey = (provConfig && provConfig.apiKey) || '';
+          if (!apiKey && !base.includes('localhost') && !base.includes('127.0.0.1')) {
+            return sendJson(res, 401, { error: `Не найден API-ключ для "${provider}"` });
           }
-          const url = provConfig.baseURL.replace(/\/+$/, '') + '/chat/completions';
+
+          const url = base + '/chat/completions';
           const headers = { 'Content-Type': 'application/json' };
-          if (provConfig.apiKey) headers['Authorization'] = `Bearer ${provConfig.apiKey}`;
+          if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
           const messages = [];
           if (systemPrompt && systemPrompt.trim()) messages.push({ role: 'system', content: systemPrompt.trim() });
           messages.push({ role: 'user', content: String(userPrompt || '') });
@@ -415,7 +425,13 @@ export function apply(ctx) {
             headers,
             body: JSON.stringify({ model, messages, temperature: Number(temp) })
           });
-          const data = await response.json();
+          const rawText = await response.text();
+          let data;
+          try {
+            data = JSON.parse(rawText);
+          } catch {
+            return sendJson(res, 502, { error: `URL: ${url} | HTTP ${response.status} | Ответ: ${rawText.slice(0, 120)}` });
+          }
           if (!response.ok) {
             const msg = (data && data.error && data.error.message) || JSON.stringify(data);
             return sendJson(res, response.status, { error: msg });

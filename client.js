@@ -331,6 +331,9 @@ window.__ModuleLoader__.load({
       const [isPanning, setIsPanning] = React.useState(false);
             const [savingSkillNodeId, setSavingSkillNodeId] = React.useState(null);
       const [newSkillName, setNewSkillName] = React.useState("");
+      const [inspectorNodeId, setInspectorNodeId] = React.useState(null);
+      const [inspectorTab, setInspectorTab] = React.useState("prompt");
+      const [inspectorWidth, setInspectorWidth] = React.useState(440);
 
       const activeBoard = React.useMemo(
         () => boards.find((b) => b.id === activeBoardId) || boards.at(0),
@@ -826,6 +829,23 @@ window.__ModuleLoader__.load({
         window.addEventListener("mousemove", onMove);
         window.addEventListener("mouseup", onUp);
       };
+      const startInspectorResize = (e) => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        e.preventDefault();
+        const startX = e.clientX;
+        const origW = inspectorWidth;
+        const onMove = (ev) => {
+          const next = Math.min(820, Math.max(300, origW - (ev.clientX - startX)));
+          setInspectorWidth(next);
+        };
+        const onUp = () => {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      };
 
       const deleteNode = (id) => {
         pushHistory();
@@ -1170,6 +1190,7 @@ window.__ModuleLoader__.load({
                   if (!resp.ok) throw new Error(data.error || "Ошибка API");
                   values.set(n.id, data.output);
                   lastOutputsRef.current.set(n.id, data.output);
+                  updateNode(n.id, { lastOutput: data.output });
                   setNodeStates((s) => ({ ...s, [n.id]: "done" }));
                   progressed = true;
                 } catch (err) {
@@ -1253,7 +1274,11 @@ window.__ModuleLoader__.load({
             ]
           }),
           jsxs("div", {
-            ref: canvasRef,
+            style: { display: "flex", flex: 1, minHeight: 0, overflow: "hidden" },
+            children: [
+              jsxs("div", {
+                ref: canvasRef,
+
             onMouseDown: handleCanvasMouseDown,
             onWheel: handleWheel,
             onAuxClick: (e) => { if (e.button === 1) e.preventDefault(); },
@@ -1323,6 +1348,27 @@ window.__ModuleLoader__.load({
                                     ? jsx("button", { type: "button", title: t.stopNodeTip, onClick: (e) => { e.stopPropagation(); stopGraph(); }, style: { background: "rgba(248, 81, 73, 0.16)", border: "1px solid rgba(248, 81, 73, 0.5)", color: "#f85149", borderRadius: "5px", padding: "1px 6px", fontSize: "11px", lineHeight: "1.3", cursor: "pointer" }, children: "■" })
                                     : jsx("button", { type: "button", title: t.runNodeTip, onClick: (e) => { e.stopPropagation(); runGraph(node.id); }, style: { background: "rgba(46, 160, 67, 0.16)", border: "1px solid rgba(46, 160, 67, 0.5)", color: "#4ade80", borderRadius: "5px", padding: "1px 6px", fontSize: "11px", lineHeight: "1.3", cursor: "pointer" }, children: "▶" })
                                 ) : null,
+                                                                jsx("button", {
+                                  type: "button",
+                                  title: "Открыть в боковой панели",
+                                  onClick: (e) => {
+                                    e.stopPropagation();
+                                    setInspectorNodeId((cur) => (cur === node.id ? null : node.id));
+                                    setInspectorTab("prompt");
+                                  },
+                                  style: {
+                                    background: inspectorNodeId === node.id ? "rgba(59, 130, 246, 0.25)" : "none",
+                                    border: inspectorNodeId === node.id ? "1px solid #3b82f6" : "none",
+                                    borderRadius: "4px",
+                                    color: inspectorNodeId === node.id ? "#60a5fa" : "inherit",
+                                    cursor: "pointer",
+                                    padding: "0 4px",
+                                    fontSize: "12px",
+                                    opacity: 0.85
+                                  },
+                                  children: "◧"
+                                }),
+
                                 jsx("button", { type: "button", onClick: () => deleteNode(node.id), style: { background: "none", border: "none", color: "inherit", cursor: "pointer", opacity: 0.7 }, children: "X" })
                               ]
                             })
@@ -1476,26 +1522,198 @@ window.__ModuleLoader__.load({
                   })
                 ]
               }),
-              selectionBox ? jsx("div", {
-                style: {
-                  position: "absolute",
-                  left: Math.min(selectionBox.x1, selectionBox.x2) + "px",
-                  top: Math.min(selectionBox.y1, selectionBox.y2) + "px",
-                  width: Math.abs(selectionBox.x2 - selectionBox.x1) + "px",
-                  height: Math.abs(selectionBox.y2 - selectionBox.y1) + "px",
-                  border: "1px solid #3b82f6",
-                  background: "rgba(59, 130, 246, 0.16)",
-                  borderRadius: "4px",
-                  pointerEvents: "none",
-                  zIndex: 50
-                }
-              }) : null
+            ]
+          }),
+          (() => {
+            const inspNode = inspectorNodeId ? nodes.find((n) => n.id === inspectorNodeId) : null;
+            if (!inspNode) return null;
+            const inspSt = nodeStates[inspNode.id];
+            const inspSel = inspNode.provider && inspNode.model ? inspNode.provider + "::" + inspNode.model : "";
+            const isLlm = inspNode.type === "llm";
+            const isFile = inspNode.type === "file";
+            const isOut = inspNode.type === "output";
+            const activeText = isLlm
+              ? (inspectorTab === "output" ? (inspNode.lastOutput || "") : (inspNode.systemPrompt || ""))
+              : (inspNode.text || "");
+            const cCount = activeText.length;
+            const wCount = activeText.trim() ? activeText.trim().split(/\s+/).length : 0;
+
+            return jsxs("div", {
+              style: {
+                position: "relative",
+                width: inspectorWidth + "px",
+                minWidth: "300px",
+                maxWidth: "85vw",
+                height: "100%",
+                display: "flex",
+                flexDirection: "column",
+                background: "var(--dsw-alias-bg-layer-2, #161b22)",
+                borderLeft: "1px solid var(--dsw-alias-border-l2, #30363d)",
+                boxShadow: "-6px 0 24px rgba(0,0,0,0.35)",
+                zIndex: 40
+              },
+              children: [
+                jsx("div", {
+                  onMouseDown: startInspectorResize,
+                  title: "Потяните, чтобы изменить ширину панели",
+                  style: {
+                    position: "absolute",
+                    left: "-3px",
+                    top: 0,
+                    bottom: 0,
+                    width: "6px",
+                    cursor: "ew-resize",
+                    zIndex: 45
+                  }
+                }),
+                jsxs("div", {
+                  style: {
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    padding: "10px 14px",
+                    borderBottom: "1px solid var(--dsw-alias-border-l2, #30363d)"
+                  },
+                  children: [
+                    jsx("span", { style: { fontSize: "14px", opacity: 0.75 }, children: "◧" }),
+                    jsx("input", {
+                      style: { ...inp, flex: 1, fontWeight: 600, padding: "4px 8px" },
+                      value: inspNode.title,
+                      onChange: (e) => updateNode(inspNode.id, { title: e.target.value })
+                    }),
+                    isLlm ? (
+                      inspSt === "running"
+                        ? jsx("button", { type: "button", style: { ...btn, background: "#da3633", color: "#fff" }, onClick: stopGraph, children: "■" })
+                        : jsx("button", { type: "button", style: { ...btn, background: "#238636", color: "#fff" }, onClick: () => runGraph(inspNode.id), children: "▶" })
+                    ) : null,
+                    jsx("button", {
+                      type: "button",
+                      style: { ...btn, padding: "4px 8px" },
+                      onClick: () => setInspectorNodeId(null),
+                      children: "×"
+                    })
+                  ]
+                }),
+                                isLlm ? jsxs("div", {
+                  style: {
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px",
+                    padding: "10px 14px",
+                    borderBottom: "1px solid var(--dsw-alias-border-l2, #30363d)"
+                  },
+                  children: [
+                    jsx("select", {
+                      style: inp,
+                      value: inspSel,
+                      onChange: (e) => {
+                        const p = e.target.value.split("::");
+                        updateNode(inspNode.id, { provider: p.at(0), model: p.at(1) });
+                      },
+                      children: groupedModels.map(([g, items]) =>
+                        jsx("optgroup", {
+                          label: g,
+                          children: items.map((m) => {
+                            const v = m.provider + "::" + m.id;
+                            return jsx("option", { value: v, children: m.name + " (" + m.id + ")" }, v);
+                          })
+                        }, g)
+                      )
+                    }),
+                    jsxs("div", {
+                      style: { display: "flex", gap: "6px" },
+                      children: [
+                        jsx("button", {
+                          type: "button",
+                          style: {
+                            ...btn,
+                            flex: 1,
+                            background: inspectorTab === "prompt" ? "#1f6feb" : "var(--dsw-alias-bg-layer-3, #21262d)",
+                            color: inspectorTab === "prompt" ? "#fff" : "inherit"
+                          },
+                          onClick: () => setInspectorTab("prompt"),
+                          children: "Системный промпт"
+                        }),
+                        jsx("button", {
+                          type: "button",
+                          style: {
+                            ...btn,
+                            flex: 1,
+                            background: inspectorTab === "output" ? "#1f6feb" : "var(--dsw-alias-bg-layer-3, #21262d)",
+                            color: inspectorTab === "output" ? "#fff" : "inherit"
+                          },
+                          onClick: () => setInspectorTab("output"),
+                          children: "Ответ модели"
+                        })
+                      ]
+                    })
+                  ]
+                }) : null,
+                jsxs("div", {
+                  style: {
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    padding: "6px 14px",
+                    fontSize: "12px",
+                    opacity: 0.75
+                  },
+                  children: [
+                    jsx("span", { children: cCount + " " + t.charsLabel + " · " + wCount + " " + t.wordsLabel }),
+                    jsx("button", {
+                      type: "button",
+                      style: { ...btn, padding: "2px 8px", fontSize: "11px" },
+                      onClick: () => copyNodeText({ id: inspNode.id, text: activeText }),
+                      children: copiedNodeId === inspNode.id ? t.copiedBtn : t.copyBtn
+                    })
+                  ]
+                }),
+                jsxs("div", {
+                  style: { flex: 1, padding: "0 14px 14px 14px", display: "flex", flexDirection: "column", minHeight: 0 },
+                  children: [
+                    jsx("textarea", {
+                      readOnly: isFile || (isLlm && inspectorTab === "output"),
+                      style: {
+                        ...inp,
+                        flex: 1,
+                        resize: "none",
+                        fontSize: "15px",
+                        lineHeight: "1.6",
+                        padding: "12px"
+                      },
+                      value: activeText,
+                      placeholder: isLlm && inspectorTab === "output"
+                        ? "Запустите ноду, чтобы увидеть её ответ здесь..."
+                        : t.inputPh,
+                      onChange: (e) => {
+                        const val = e.target.value;
+                        if (isLlm) {
+                          if (inspectorTab === "prompt") updateNode(inspNode.id, { systemPrompt: val });
+                        } else {
+                          updateNode(inspNode.id, { text: val });
+                          if (isOut) lastOutputsRef.current.set(inspNode.id, val);
+                        }
+                      }
+                    }),
+                    isOut ? jsxs("div", {
+                      style: { display: "flex", gap: "8px", marginTop: "10px" },
+                      children: [
+                        jsx("button", { type: "button", style: { ...btn, flex: 1 }, onClick: () => saveNodeToMd(inspNode), children: t.saveMdBtn }),
+                        jsx("button", { type: "button", style: { ...btn, flex: 1 }, onClick: () => sendToNewSession(inspNode), children: t.newSessionBtn })
+                      ]
+                    }) : null
+                  ]
+                })
+              ]
+            });
+          })()
             ]
           })
         ]
       });
     }
     function apply(ctx) {
+
       const slots = ctx.slots;
       ctx.effect(() => {
         const d1 = slots.inject("sidebar.panellist", () => slots.register({ name: "sidebar.panellist", id: PANEL_ID, order: PANEL_ORDER, label: () => "Node Studio" }, NodeStudioIcon));
