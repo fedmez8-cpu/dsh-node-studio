@@ -39,18 +39,14 @@ A visual node-based workflow editor plugin for **DeepSeek Harness (DSH)** to bui
 3. Link or register the plugin in your **DeepSeek Harness** instance (via `cordis.patch.yml` or DSH Plugin Manager) and restart DSH.
 4. Open **Node Studio** from the left sidebar navigation panel.
 
-## API Keys Configuration
+## API Keys & Providers
 
-The plugin automatically reads provider `baseURL` and API keys from your DSH profile (`cordis.patch.yml` and environment variables).  
-If your provider key is stored in the OS keychain and not exposed to environment variables, copy `keys.example.json` to `keys.json` in the plugin folder and fill in your keys:
+**DSH Node Studio** automatically reads your API keys and provider endpoints directly from DeepSeek Harness global settings (`~/.dsh/.credentials.yaml` and `cordis.patch.yml`). No manual key configuration is required.
 
-```json
-{
-  "gptunnel": "YOUR_GPTUNNEL_API_KEY",
-  "openrouter": "YOUR_OPENROUTER_API_KEY",
-  "deepseek": "YOUR_DEEPSEEK_API_KEY"
-}
-```
+- **Supported out of the box**: Official DeepSeek API, OpenRouter, custom OpenAI-compatible relays (e.g. `router-ai`), and local models (Ollama / LM Studio).
+- **Note on DeepSeek Web Account**: Models under `DeepSeek Account` (`deepseek-account`) use browser session auth and work only in standard DSH chats; in Node Studio, select models under `DeepSeek` or your configured API provider.
+- **Optional fallback**: If needed, custom keys can still be placed in `~/.dsh/node-studio-keys.json` (persistent across plugin updates).
+
 
 
 ## Usage & Controls
