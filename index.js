@@ -10,7 +10,6 @@ export const inject = ['webServer'];
 
 const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 const STATE_FILE = path.join(PLUGIN_DIR, 'state.json');
-const PRESETS_FILE = path.join(PLUGIN_DIR, 'presets.json');
 
 function isLoopback(req) {
   const addr = (req && req.socket && req.socket.remoteAddress) || '';
@@ -45,12 +44,43 @@ function loadYamlParser() {
     return null;
   }
 }
+
+function isMaskedKey(val) {
+  const s = String(val || '').trim();
+  return !s || s.startsWith('****') || s.endsWith('_KEY');
+}
+
 function loadExtraSecrets() {
   const secrets = {};
   const dshDir = path.join(os.homedir(), '.dsh');
+
+  // 1. Читаем глобальный .credentials.yaml самого DSH
+  try {
+    const yaml = loadYamlParser();
+    const credPath = path.join(dshDir, '.credentials.yaml');
+    if (yaml && fs.existsSync(credPath)) {
+      const creds = yaml.parse(fs.readFileSync(credPath, 'utf8')) || {};
+      const scan = (obj) => {
+        if (!obj || typeof obj !== 'object') return;
+        for (const [k, v] of Object.entries(obj)) {
+          if (typeof v === 'string' && !isMaskedKey(v)) {
+            secrets[k] = v;
+          } else if (v && typeof v === 'object') {
+            const inner = v.apiKey || v.key || v.token;
+            if (typeof inner === 'string' && !isMaskedKey(inner)) secrets[k] = inner;
+            scan(v);
+          }
+        }
+      };
+      scan(creds);
+    }
+  } catch {}
+
+  // 2. Резервные локальные файлы
   const candidates = [
     path.join(dshDir, '.env'),
     path.join(dshDir, 'profiles', 'desktop', '.env'),
+    path.join(dshDir, 'node-studio-keys.json'),
     path.join(PLUGIN_DIR, 'keys.json')
   ];
   for (const file of candidates) {
@@ -58,11 +88,16 @@ function loadExtraSecrets() {
       if (!fs.existsSync(file)) continue;
       const content = fs.readFileSync(file, 'utf8');
       if (file.endsWith('.json')) {
-        Object.assign(secrets, JSON.parse(content));
+        const parsed = JSON.parse(content);
+        for (const [k, v] of Object.entries(parsed)) {
+          if (!isMaskedKey(v)) secrets[k] = v;
+        }
       } else {
         for (const line of content.split(/\r?\n/)) {
           const m = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.+?)\s*$/);
-          if (m) secrets[m.at(1)] = m.at(2).replace(/^['"]|['"]$/g, '');
+          if (m && !isMaskedKey(m.at(2))) {
+            secrets[m.at(1)] = m.at(2).replace(/^['"]|['"]$/g, '');
+          }
         }
       }
     } catch {}
@@ -70,7 +105,34 @@ function loadExtraSecrets() {
   return secrets;
 }
 
-function readProfileProviders() {
+function resolveKeyFromDshServices(ctx, provider, envName) {
+  const serviceNames = ['secrets', 'secretStore', 'credentials', 'keychain', 'vault', 'settings', 'config', 'llm-pi-ai', 'llm'];
+  for (const svcName of serviceNames) {
+    try {
+      const svc = typeof ctx.get === 'function' ? ctx.get(svcName, false) : null;
+      if (!svc) continue;
+
+      if (svc.providers && svc.providers[provider]) {
+        const p = svc.providers[provider];
+        const k = p.apiKey || p.key || p.token;
+        if (!isMaskedKey(k)) return String(k);
+      }
+
+      if (typeof svc.get === 'function') {
+        for (const candidate of [provider, `${provider}.apiKey`, `providers.${provider}.apiKey`, envName].filter(Boolean)) {
+          try {
+            const val = svc.get(candidate);
+            if (typeof val === 'string' && !isMaskedKey(val)) return val;
+            if (val && typeof val === 'object' && !isMaskedKey(val.apiKey)) return String(val.apiKey);
+          } catch {}
+        }
+      }
+    } catch {}
+  }
+  return '';
+}
+
+function readProfileProviders(ctx) {
   const profileDir = path.join(os.homedir(), '.dsh', 'profiles', 'desktop');
   const patchPath = path.join(profileDir, 'cordis.patch.yml');
   const providersMap = new Map();
@@ -80,9 +142,10 @@ function readProfileProviders() {
   let deepseekKey =
     extraSecrets['deepseek-official'] ||
     extraSecrets.deepseek ||
-    process.env.DEEPSEEK_API_KEY ||
-    process.env.DEEPSEEK_OFFICIAL_API_KEY ||
+    (!isMaskedKey(process.env.DEEPSEEK_API_KEY) ? process.env.DEEPSEEK_API_KEY : '') ||
+    (!isMaskedKey(process.env.DEEPSEEK_OFFICIAL_API_KEY) ? process.env.DEEPSEEK_OFFICIAL_API_KEY : '') ||
     extraSecrets.DEEPSEEK_API_KEY ||
+    resolveKeyFromDshServices(ctx, 'deepseek', 'DEEPSEEK_API_KEY') ||
     '';
 
   try {
@@ -96,7 +159,10 @@ function readProfileProviders() {
           for (const [provKey, prov] of Object.entries(entry.config.providers)) {
             const baseURL = prov.baseURL || (provKey === 'openrouter' ? 'https://openrouter.ai' : '');
             const envName = prov.apiKeyEnv || '';
-            const apiKey = prov.apiKey || extraSecrets[provKey] || (envName && (process.env[envName] || extraSecrets[envName])) || '';
+            const yamlKey = !isMaskedKey(prov.apiKey) ? prov.apiKey : '';
+            const envKey = (envName && !isMaskedKey(process.env[envName])) ? process.env[envName] : '';
+            const svcKey = resolveKeyFromDshServices(ctx, provKey, envName);
+            const apiKey = extraSecrets[provKey] || (envName && extraSecrets[envName]) || svcKey || yamlKey || envKey || '';
             const label = prov.displayName || provKey;
             providersMap.set(provKey, { provider: provKey, label, baseURL, apiKey });
             const list = Array.isArray(prov.models) ? prov.models : [];
@@ -108,7 +174,9 @@ function readProfileProviders() {
 
         if (entry.id === 'llm-deepseek') {
           const envName = entry.config.apiKeyEnv || 'DEEPSEEK_API_KEY';
-          deepseekKey = entry.config.apiKey || process.env[envName] || extraSecrets[envName] || deepseekKey;
+          const yamlKey = !isMaskedKey(entry.config.apiKey) ? entry.config.apiKey : '';
+          const envKey = !isMaskedKey(process.env[envName]) ? process.env[envName] : '';
+          deepseekKey = extraSecrets[envName] || yamlKey || envKey || deepseekKey;
           if (Array.isArray(entry.config.models)) {
             for (const m of entry.config.models) {
               models.push({ provider: 'deepseek-official', providerLabel: 'DeepSeek', id: m.id, name: m.name || m.id });
@@ -119,8 +187,8 @@ function readProfileProviders() {
     }
   } catch {}
 
-  providersMap.set('deepseek', { provider: 'deepseek', label: 'DeepSeek', baseURL: 'https://deepseek.com', apiKey: deepseekKey });
-  providersMap.set('deepseek-official', { provider: 'deepseek-official', label: 'DeepSeek', baseURL: 'https://deepseek.com', apiKey: deepseekKey });
+  providersMap.set('deepseek', { provider: 'deepseek', label: 'DeepSeek', baseURL: 'https://api.deepseek.com', apiKey: deepseekKey });
+  providersMap.set('deepseek-official', { provider: 'deepseek-official', label: 'DeepSeek', baseURL: 'https://api.deepseek.com', apiKey: deepseekKey });
 
   return { providersMap, models };
 }
@@ -144,6 +212,76 @@ async function callGateway(ctx, namespace, method, request) {
   });
 }
 
+async function runViaDshInternal(ctx, { provider, model, systemPrompt, userPrompt, temperature }) {
+  const gateway = typeof ctx.get === 'function' ? ctx.get('typertGateway', false) : null;
+  if (!gateway || typeof gateway.invoke !== 'function') return null;
+
+  let sessionId = null;
+  try {
+    const created = await callGateway(ctx, 'session', 'create', {
+      title: '__ns_tmp__',
+      provider,
+      model
+    });
+    sessionId = created && created.sessionId;
+    if (!sessionId) return null;
+
+    for (const [m, payload] of [
+      ['setModel', { sessionId, provider, model }],
+      ['update', { sessionId, provider, model, systemPrompt: systemPrompt || '', temperature: Number(temperature) }],
+      ['configure', { sessionId, provider, model, systemPrompt: systemPrompt || '', temperature: Number(temperature) }]
+    ]) {
+      try { await callGateway(ctx, 'session', m, payload); } catch {}
+    }
+
+    const fullPrompt = (systemPrompt && systemPrompt.trim())
+      ? `[Инструкция / Системная роль]\n${systemPrompt.trim()}\n\n[Задача]\n${String(userPrompt || '')}`
+      : String(userPrompt || '');
+
+    const res = await callGateway(ctx, 'session', 'prompt', {
+      sessionId,
+      requestId: 'dsh-node-studio-' + crypto.randomUUID(),
+      mode: 'sync',
+      provider,
+      model,
+      systemPrompt: systemPrompt || '',
+      temperature: Number(temperature),
+      content: [{ type: 'text', text: fullPrompt }]
+    });
+
+    if (typeof res === 'string' && res.trim()) return res;
+    if (res && typeof res.text === 'string' && res.text.trim()) return res.text;
+    if (res && typeof res.output === 'string' && res.output.trim()) return res.output;
+    if (res && typeof res.content === 'string' && res.content.trim()) return res.content;
+
+    if (res && Array.isArray(res.content)) {
+      const txt = res.content.map((c) => (c && c.text) || '').join('').trim();
+      if (txt) return txt;
+    }
+
+    const msgObj = (res && res.message) || (res && Array.isArray(res.messages) ? res.messages.at(-1) : null);
+    if (msgObj) {
+      if (typeof msgObj.content === 'string' && msgObj.content.trim()) return msgObj.content;
+      if (Array.isArray(msgObj.content)) {
+        const txt = msgObj.content.map((c) => (c && c.text) || '').join('').trim();
+        if (txt) return txt;
+      }
+    }
+  } catch {} finally {
+    if (sessionId) {
+      for (const delMethod of ['delete', 'remove', 'close', 'archive']) {
+        try {
+          await callGateway(ctx, 'session', delMethod, { sessionId });
+          break;
+        } catch {}
+      }
+    }
+  }
+
+  return null;
+}
+
+
 function getRegisteredWorkspaces(ctx) {
   try {
     const reg = typeof ctx.get === 'function' ? ctx.get('workspaceRegistry', false) : null;
@@ -159,7 +297,7 @@ function getRegisteredWorkspaces(ctx) {
 }
 
 async function getAllModels(ctx) {
-  const { providersMap, models } = readProfileProviders();
+  const { providersMap, models } = readProfileProviders(ctx);
   const seen = new Set(models.map((m) => `${m.provider}/${m.id}`));
   try {
     const catalog = await callGateway(ctx, 'session', 'modelCatalog', {});
@@ -181,7 +319,6 @@ async function getAllModels(ctx) {
   } catch {}
   return { providersMap, models };
 }
-
 async function getWorkspaces(ctx) {
   const found = [];
   const seen = new Set();
@@ -213,6 +350,7 @@ async function getWorkspaces(ctx) {
 
   return found;
 }
+
 const ALLOWED_EXTS = new Set(['.md', '.txt', '.json', '.yaml', '.yml', '.csv']);
 
 function listProjectFiles(baseDir) {
@@ -394,23 +532,39 @@ export function apply(ctx) {
           const { provider, model, systemPrompt, userPrompt, temperature } = body;
           const temp = temperature !== undefined ? temperature : 0.7;
 
+          const internalOutput = await runViaDshInternal(ctx, {
+            provider,
+            model,
+            systemPrompt,
+            userPrompt,
+            temperature: temp
+          });
+          if (internalOutput !== null) {
+            return sendJson(res, 200, { output: internalOutput });
+          }
+
           if (provider === 'deepseek-account') {
             return sendJson(res, 400, { error: 'DeepSeek Account работает только в обычном чате DSH. В ноде выберите модель из группы "DeepSeek".' });
           }
 
-          const { providersMap } = readProfileProviders();
+          const { providersMap } = readProfileProviders(ctx);
           const provConfig = providersMap.get(provider);
           const isDeepseek = provider === 'deepseek' || provider === 'deepseek-official';
           const base = isDeepseek
-            ? ('https://' + 'api.' + 'deepseek.com')
+            ? 'https://api.deepseek.com'
             : ((provConfig && provConfig.baseURL) || '').replace(/\/+$/, '');
 
           if (!base) {
             return sendJson(res, 400, { error: `Не найден baseURL для поставщика "${provider}"` });
           }
-          const apiKey = (provConfig && provConfig.apiKey) || '';
+
+          let apiKey = (provConfig && provConfig.apiKey) || '';
+          if (isMaskedKey(apiKey)) apiKey = '';
+
           if (!apiKey && !base.includes('localhost') && !base.includes('127.0.0.1')) {
-            return sendJson(res, 401, { error: `Не найден API-ключ для "${provider}"` });
+            return sendJson(res, 401, {
+              error: `Не найден API-ключ для провайдера "${provider}". Укажите ключ "${provider}" в keys.json (или в ~/.dsh/node-studio-keys.json).`
+            });
           }
 
           const url = base + '/chat/completions';
