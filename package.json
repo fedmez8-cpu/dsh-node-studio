@@ -1,6 +1,6 @@
 {
   "name": "dsh-node-studio",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Визуальный нодовый редактор для DeepSeek Harness",
   "icon": "icon.svg",
   "type": "module",
@@ -12,7 +12,7 @@
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.2.2-rc.3"
+      "dsh": ">=0.2.2-rc.5"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -27,7 +27,7 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.2.2-rc.3",
+    "@deepseek-ai/dsh": ">=0.2.2-rc.5",
     "react": "^18.2.0"
   }
 }

@@ -379,6 +379,55 @@ function listProjectFiles(baseDir) {
   walk(root, 0);
   return results.sort();
 }
+function loadDshGlobalSkills() {
+  const skillsDir = path.join(os.homedir(), '.dsh', 'skills');
+  const results = [];
+  if (!fs.existsSync(skillsDir)) return results;
+
+  let entries = [];
+  try {
+    entries = fs.readdirSync(skillsDir, { withFileTypes: true });
+  } catch {
+    return results;
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const dirPath = path.join(skillsDir, entry.name);
+    let skillFile = path.join(dirPath, 'SKILL.md');
+    if (!fs.existsSync(skillFile)) {
+      skillFile = path.join(dirPath, 'skill.md');
+    }
+    if (!fs.existsSync(skillFile)) continue;
+
+    try {
+      const raw = fs.readFileSync(skillFile, 'utf8');
+      let skillName = entry.name;
+      let promptText = raw;
+
+      const fmMatch = raw.match(/^\s*---\r?\n([\s\S]*?)\r?\n---\r?\n*/);
+      if (fmMatch) {
+        const nameMatch = fmMatch[1].match(/^name:\s*["']?([^"'\r\n]+)["']?\s*$/m);
+        if (nameMatch && nameMatch[1].trim()) {
+          skillName = nameMatch[1].trim();
+        }
+        promptText = raw.slice(fmMatch[0].length);
+      }
+
+      promptText = promptText.trim();
+      if (promptText) {
+        results.push({
+          id: 'dsh-skill-' + entry.name,
+          name: skillName,
+          prompt: promptText,
+          fromDsh: true
+        });
+      }
+    } catch {}
+  }
+
+  return results.sort((a, b) => a.name.localeCompare(b.name));
+}
 
 export function apply(ctx) {
   const routes = [
@@ -393,22 +442,21 @@ export function apply(ctx) {
         sendJson(res, 200, { models, workspaces });
       }
     },
-    {
+        {
       kind: 'exact',
-      path: '/dsh-node-studio/api/files',
+      path: '/dsh-node-studio/api/skills',
       auth: 'anonymous',
       handler: (req, res) => {
         if (!isLoopback(req)) return sendJson(res, 403, { error: 'forbidden' });
         try {
-          const u = new URL(req.url || '', 'http://127.0.0.1');
-          const dir = (u.searchParams.get('dir') || '').trim();
-          const files = listProjectFiles(dir);
-          sendJson(res, 200, { files });
+          const skills = loadDshGlobalSkills();
+          sendJson(res, 200, { skills });
         } catch (err) {
           sendJson(res, 500, { error: String(err) });
         }
       }
     },
+
     {
       kind: 'exact',
       path: '/dsh-node-studio/api/read-file',

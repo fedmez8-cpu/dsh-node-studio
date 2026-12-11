@@ -346,7 +346,8 @@ window.__ModuleLoader__.load({
       const canvasRef = React.useRef(null);
       const fileInputRef = React.useRef(null);
             const skillInputRef = React.useRef(null);
-      const [customSkills, setCustomSkills] = React.useState(() => loadCustomSkills());
+            const [customSkills, setCustomSkills] = React.useState(() => loadCustomSkills());
+      const [dshSkills, setDshSkills] = React.useState([]);
       const allSkills = React.useMemo(() => {
         const localizedBuiltins = BUILTIN_SKILLS.map((s) => ({
           id: s.id,
@@ -354,8 +355,9 @@ window.__ModuleLoader__.load({
           name: (s.name && (s.name[lang] || s.name.en)) || "",
           prompt: (s.prompt && (s.prompt[lang] || s.prompt.en)) || ""
         }));
-        return [...localizedBuiltins, ...customSkills];
-      }, [customSkills, lang]);
+        return [...localizedBuiltins, ...dshSkills, ...customSkills];
+      }, [dshSkills, customSkills, lang]);
+
       React.useEffect(() => {
         try { localStorage.setItem(SKILLS_STORAGE_KEY, JSON.stringify(customSkills)); } catch {}
       }, [customSkills]);
@@ -409,7 +411,7 @@ window.__ModuleLoader__.load({
         setStatus("Скилл экспортирован: " + safeName + ".skill.json");
       };
 
-      const importSkillFromFile = async (e) => {
+            const importSkillFromFile = async (e) => {
         const fileList = e.target && e.target.files;
         const file = Array.from(fileList || []).at(0);
         if (!file) return;
@@ -417,14 +419,27 @@ window.__ModuleLoader__.load({
           const raw = await file.text();
           let name = file.name.replace(/\.(skill\.json|json|md|txt)$/i, "");
           let promptText = raw;
+
           if (file.name.toLowerCase().endsWith(".json")) {
             const parsed = JSON.parse(raw);
             if (typeof parsed.prompt === "string") {
               promptText = parsed.prompt;
               if (parsed.name) name = parsed.name;
             }
+          } else {
+            const fmMatch = raw.match(/^\s*---\r?\n([\s\S]*?)\r?\n---\r?\n*/);
+            if (fmMatch) {
+              const yamlHeader = fmMatch[1];
+              const nameMatch = yamlHeader.match(/^name:\s*["']?([^"'\r\n]+)["']?\s*$/m);
+              if (nameMatch && nameMatch[1].trim()) {
+                name = nameMatch[1].trim();
+              }
+              promptText = raw.slice(fmMatch[0].length);
+            }
           }
-          if (!promptText.trim()) throw new Error("Файл скилла пуст");
+
+          promptText = promptText.trim();
+          if (!promptText) throw new Error("Файл скилла пуст");
           const newSkill = { id: "skill-" + Date.now(), name, prompt: promptText };
           setCustomSkills((prev) => [...prev, newSkill]);
           const targetNodeId = skillInputRef.current && skillInputRef.current.dataset.targetNode;
@@ -436,6 +451,7 @@ window.__ModuleLoader__.load({
           setStatus("Ошибка импорта скилла: " + (err && err.message ? err.message : String(err)));
         }
       };
+
       const viewRef = React.useRef(view);
       viewRef.current = view;
       const nodesRef = React.useRef(nodes);
@@ -620,6 +636,13 @@ window.__ModuleLoader__.load({
           const ws = Array.isArray(data.workspaces) ? data.workspaces : [];
           setModels(list);
           setWorkspaces(ws);
+          try {
+            const skRes = await fetch("dsh-node-studio/api/skills", { cache: "no-store" });
+            const skData = await skRes.json();
+            if (Array.isArray(skData.skills)) {
+              setDshSkills(skData.skills);
+            }
+          } catch {}
 
           const defaultDir = ws.length > 0 ? ws.at(0).path : "";
           const first = list.at(0);
@@ -1444,7 +1467,7 @@ window.__ModuleLoader__.load({
                                       },
                                                                             children: [
                                         jsx("option", { value: "", children: t.skillSelectPh }),
-                                        allSkills.map((s) => jsx("option", { value: s.id, children: (s.builtin ? "★ " : "") + s.name }, s.id))
+                                        allSkills.map((s) => jsx("option", { value: s.id, children: (s.builtin ? "★ " : s.fromDsh ? "⚡ " : "") + s.name }, s.id))
                                       ]
                                     }),
                                     jsx("button", { type: "button", title: t.skillSaveTip, style: { ...btn, padding: "3px 6px", fontSize: "11px" }, onClick: () => savePromptAsSkill(node), children: "+" }),
