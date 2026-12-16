@@ -1566,6 +1566,19 @@ window.__ModuleLoader__.load({
                   })
                 ]
               }),
+              selectionBox ? jsx("div", {
+                style: {
+                  position: "absolute",
+                  left: Math.min(selectionBox.x1, selectionBox.x2) + "px",
+                  top: Math.min(selectionBox.y1, selectionBox.y2) + "px",
+                  width: Math.abs(selectionBox.x2 - selectionBox.x1) + "px",
+                  height: Math.abs(selectionBox.y2 - selectionBox.y1) + "px",
+                  border: "1px dashed #3b82f6",
+                  background: "rgba(59, 130, 246, 0.14)",
+                  pointerEvents: "none",
+                  zIndex: 30
+                }
+              }) : null
             ]
           }),
           (() => {
