@@ -1308,9 +1308,30 @@ window.__ModuleLoader__.load({
             style: { position: "relative", flex: 1, overflow: "hidden", userSelect: selectionBox ? "none" : "auto", cursor: isPanning ? "grabbing" : "default", backgroundImage: "radial-gradient(rgba(140,150,165,0.22) 1px, transparent 1px)", backgroundSize: gridStep + "px " + gridStep + "px", backgroundPosition: view.x + "px " + view.y + "px" },
             children: [
               jsxs("div", {
-                style: { position: "absolute", left: "0px", top: "0px", transform: "translate(" + view.x + "px, " + view.y + "px) scale(" + view.zoom + ")", transformOrigin: "0 0" },
+                style: {
+                  position: "absolute",
+                  left: "0px",
+                  top: "0px",
+                  width: "1px",
+                  height: "1px",
+                  overflow: "visible",
+                  transform: "translate(" + view.x + "px, " + view.y + "px) scale(" + view.zoom + ")",
+                  transformOrigin: "0 0"
+                },
                 children: [
-                  jsx("svg", { style: { position: "absolute", left: "0px", top: "0px", width: "8000px", height: "8000px", overflow: "visible", pointerEvents: "none" }, children: renderCurves() }),
+                  jsx("svg", {
+                    viewBox: "-10000 -10000 20000 20000",
+                    style: {
+                      position: "absolute",
+                      left: "-10000px",
+                      top: "-10000px",
+                      width: "20000px",
+                      height: "20000px",
+                      overflow: "visible",
+                      pointerEvents: "none"
+                    },
+                    children: renderCurves()
+                  }),
                   nodes.map((node) => {
                     const st = nodeStates[node.id];
                     const isSelected = selectedSet.has(node.id);
