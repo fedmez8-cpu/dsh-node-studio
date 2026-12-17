@@ -64,3 +64,4 @@ MIT
 [![dsh.so risk](https://cdn.dsh.so/badge/dsh-node-studio.svg)](https://www.dsh.so/artifact/dsh-node-studio/?ref=badge)
 [![dsh.so install · dsh 0.2.2-rc.5](https://cdn.dsh.so/badge/install/dsh-node-studio@0.2.2-rc.5.svg)](https://www.dsh.so/artifact/dsh-node-studio/?ref=badge-install)
 [![dsh.so install · dsh 0.2.3-alpha.4](https://cdn.dsh.so/badge/install/dsh-node-studio@0.2.3-alpha.4.svg)](https://www.dsh.so/artifact/dsh-node-studio/?ref=badge-install)
+[![dsh.so install · dsh 0.3.0-rc.2](https://cdn.dsh.so/badge/install/dsh-node-studio@0.3.0-rc.2.svg)](https://www.dsh.so/artifact/dsh-node-studio/?ref=badge-install)
